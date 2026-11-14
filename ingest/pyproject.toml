@@ -9,6 +9,7 @@ dependencies = [
     "asyncpg>=0.30",
     "pydantic>=2.9",
     "jsonschema>=4.23",
+    "prometheus-client>=0.21",
 ]
 
 [dependency-groups]

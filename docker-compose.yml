@@ -22,6 +22,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-eventflow}:${POSTGRES_PASSWORD:-eventflow-dev}@postgres:5432/${POSTGRES_DB:-eventflow}
       INGEST_AGENT_TOKENS: ${INGEST_AGENT_TOKENS:-edge-01:dev-token-edge-01}
+      INGEST_MAX_INFLIGHT: ${INGEST_MAX_INFLIGHT:-8}
     ports:
       - "${INGEST_PORT:-8080}:8080"
     depends_on:

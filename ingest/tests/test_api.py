@@ -6,8 +6,10 @@ import random
 import pytest
 from conftest import SOURCE, TEST_DATABASE_URL, TOKEN, make_event, requires_db
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 
-from eventflow_ingest.api import app, get_settings
+from eventflow_ingest.api import app, get_limiter, get_settings
+from eventflow_ingest.backpressure import InflightLimiter
 from eventflow_ingest.config import Settings
 
 URL = "/v1/events:batch"
@@ -15,10 +17,20 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
 @pytest.fixture
-def client():
+def limiter():
+    return InflightLimiter(limit=2)
+
+
+@pytest.fixture
+def client(limiter):
     app.dependency_overrides[get_settings] = lambda: Settings(agent_tokens={TOKEN: SOURCE})
+    app.dependency_overrides[get_limiter] = lambda: limiter
     yield TestClient(app)
     app.dependency_overrides.clear()
+
+
+def metric(name, **labels):
+    return REGISTRY.get_sample_value(name, labels) or 0.0
 
 
 def test_healthz(client):
@@ -97,3 +109,30 @@ def test_end_to_end_store_then_resend(monkeypatch):
     assert first.status_code == second.status_code == 200
     assert [r["status"] for r in first.json()["results"]] == ["stored", "rejected"]
     assert [r["status"] for r in second.json()["results"]] == ["duplicate", "rejected"]
+    assert metric("eventflow_ingest_events_total", status="duplicate") >= 1
+
+
+def test_saturated_server_returns_429_with_retry_after(client, limiter):
+    limiter.active = limiter.limit  # every slot taken by other requests
+    response = client.post(URL, json={"events": [make_event()]}, headers=AUTH)
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "1"
+    assert response.json()["error"]["code"] == "overloaded"
+
+
+def test_slot_is_released_on_every_outcome(client, limiter, monkeypatch):
+    monkeypatch.setattr(app.state, "pool", FailingPool(), raising=False)
+    client.post(URL, content=b"{not json", headers=AUTH)  # 400
+    client.post(URL, json={"events": [make_event()]}, headers=AUTH)  # 503
+    client.post(URL, content=b" " * (5 * 1024 * 1024 + 1), headers=AUTH)  # 413
+    assert limiter.active == 0
+
+
+def test_every_outcome_is_counted_and_exposed(client):
+    before = metric("eventflow_ingest_batches_total", code="401")
+    client.post(URL, json={"events": [make_event()]})
+    assert metric("eventflow_ingest_batches_total", code="401") == before + 1
+
+    text = client.get("/metrics").text
+    assert 'eventflow_ingest_events_total{status="conflict"} ' in text  # pre-created at 0
+    assert "eventflow_ingest_batch_seconds_bucket" in text
