@@ -23,6 +23,8 @@ SPOOL_EPOCH_RE = re.compile(r"^[1-9][0-9]{0,18}$")  # decimal string, no leading
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 SCHEMA_FILE_RE = re.compile(r"^(?P<event_type>[a-z][a-z0-9_]*)\.v(?P<version>[1-9][0-9]*)\.json$")
 MAX_REASON_CHARS = 500
+# Characters PostgreSQL cannot store in JSONB: NUL, and UTF-16 surrogates that don't form a pair.
+UNSTORABLE_RE = re.compile("[\x00\ud800-\udfff]")
 
 
 class RequestError(Exception):
@@ -117,8 +119,34 @@ def _first_error(exc: ValidationError) -> str:
     return f"{location}: {err['msg']}"
 
 
+def scrub_unstorable(value: Any) -> tuple[Any, bool]:
+    """Return a copy with unstorable characters replaced by U+FFFD, and whether anything changed."""
+    if isinstance(value, str):
+        cleaned = UNSTORABLE_RE.sub("�", value)
+        return cleaned, cleaned != value
+    if isinstance(value, list):
+        pairs = [scrub_unstorable(v) for v in value]
+        return [v for v, _ in pairs], any(changed for _, changed in pairs)
+    if isinstance(value, dict):
+        out, any_changed = {}, False
+        for k, v in value.items():
+            (k2, k_changed), (v2, v_changed) = scrub_unstorable(k), scrub_unstorable(v)
+            out[k2] = v2
+            any_changed = any_changed or k_changed or v_changed
+        return out, any_changed
+    return value, False
+
+
 def validate_event(key: EventKey, event: dict[str, Any]) -> Valid | Rejected:
     """Validate one event whose identity is already known-good."""
+    # Checked first: such an event can't be stored even as `raw`, so a scrubbed copy is kept instead.
+    # Without this, the insert would fail on every retry and block the agent forever (a "poison" event).
+    scrubbed, changed = scrub_unstorable(event)
+    if changed:
+        return Rejected(
+            key, "contains NUL or unpaired surrogate characters, which cannot be stored", scrubbed
+        )
+
     try:
         envelope = Envelope.model_validate(event)
     except ValidationError as exc:

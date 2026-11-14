@@ -3,6 +3,7 @@
 import pytest
 from conftest import DELETE, EPOCH, SOURCE, make_event
 
+from eventflow_ingest.store import canonical_json
 from eventflow_ingest.validation import (
     I64_MAX,
     EventKey,
@@ -137,3 +138,19 @@ def test_results_keep_input_order():
     results = run(*events)
     assert [r.key.seq for r in results] == [3, 1, 2]
     assert [type(r) for r in results] == [Valid, Rejected, Valid]
+
+
+@pytest.mark.parametrize("bad_text", ["nul\x00here", "lone \ud800 surrogate"])
+def test_unstorable_characters_reject_the_event_with_a_scrubbed_copy(bad_text):
+    # PostgreSQL JSONB can't store these. Storing the raw event as-is would fail on every retry.
+    event = make_event()
+    event["payload"]["class"] = bad_text
+    (result,) = run(event)
+    assert isinstance(result, Rejected) and "cannot be stored" in result.reason
+    assert "�" in result.raw["payload"]["class"]
+
+
+def test_canonical_json_ignores_key_order_and_whitespace():
+    assert (
+        canonical_json({"b": 1, "a": [1, 2]}) == canonical_json({"a": [1, 2], "b": 1}) == '{"a":[1,2],"b":1}'
+    )

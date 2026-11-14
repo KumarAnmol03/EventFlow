@@ -1,6 +1,8 @@
 """HTTP API. Run with: uvicorn eventflow_ingest.api:app"""
 
 import json
+import logging
+import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import cache
@@ -12,9 +14,27 @@ from fastapi.responses import JSONResponse
 from .auth import AuthError, authenticate
 from .config import Settings, load_settings
 from .db import apply_migrations, create_pool
-from .validation import Rejected, RequestError, validate_batch
+from .store import store_batch
+from .validation import RequestError, validate_batch
 
 MAX_BODY_BYTES = 5 * 1024 * 1024  # ~10 KB per event x 500 events
+log = logging.getLogger("eventflow.ingest")
+
+
+def _reject_constant(name: str):
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):  # e.g. 1e400 overflows to inf, which PostgreSQL JSONB can't store
+        raise ValueError(f"number out of range: {text[:20]}")
+    return value
+
+
+def parse_json(body: bytes):
+    """Strict RFC 8259 JSON. Python's json module accepts NaN/Infinity by default; we don't."""
+    return json.loads(body, parse_constant=_reject_constant, parse_float=_finite_float)
 
 
 @cache
@@ -72,23 +92,26 @@ async def ingest_batch(
     if len(body) > MAX_BODY_BYTES:
         return error(413, "too_large", f"body exceeds {MAX_BODY_BYTES} bytes")
     try:
-        decoded = json.loads(body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return error(400, "bad_request", "body is not valid UTF-8 JSON")
+        decoded = parse_json(body)
+    except RecursionError:
+        return error(400, "bad_request", "JSON nested too deeply")
+    except ValueError as exc:  # bad JSON, bad UTF-8, NaN/Infinity, overflowing numbers, huge integers
+        return error(400, "bad_request", f"body is not valid JSON: {str(exc)[:200]}")
 
     # 3. Validate: identity problems fail the request; content problems reject single events.
     try:
-        results = validate_batch(decoded, source_id, settings.max_batch_events)
+        items = validate_batch(decoded, source_id, settings.max_batch_events)
     except RequestError as exc:
         code = "unauthorized" if exc.status == 401 else "bad_request"
         return error(exc.status, code, exc.message)
+    except RecursionError:
+        return error(400, "bad_request", "JSON nested too deeply")
 
-    # 4. Storage arrives on Day 3. Until then, never return 200: per the contract,
-    #    200 means "committed to the database".
-    rejected = sum(isinstance(r, Rejected) for r in results)
-    return error(
-        501,
-        "not_implemented",
-        "validation passed; storage is not implemented yet",
-        validated={"valid": len(results) - rejected, "rejected": rejected},
-    )
+    # 4. Store in one transaction. Any failure -> 503: nothing was committed, and resending is
+    #    always safe because the key makes the write idempotent.
+    try:
+        results = await store_batch(request.app.state.pool, items)
+    except Exception:
+        log.exception("storing batch failed (source_id=%s); returning 503", source_id)
+        return error(503, "unavailable", "storage failed; retry with backoff")
+    return {"results": results}

@@ -80,18 +80,34 @@ Unknown top-level fields are rejected (strict envelope); unknown payload fields 
   "results": [
     {"seq": 18422, "status": "stored"},
     {"seq": 18423, "status": "duplicate"},
-    {"seq": 18424, "status": "rejected", "reason": "payload.confidence: must be <= 1"}
+    {"seq": 18424, "status": "rejected", "reason": "payload.confidence: must be <= 1"},
+    {"seq": 18425, "status": "conflict"}
   ]
 }
 ```
 
 One result per input event, same order. Every status is **terminal**: the agent may advance its commit marker past it.
 
+| Status | Meaning | Stored where |
+|---|---|---|
+| `stored` | New valid event | `events` |
+| `duplicate` | Same key and same payload already in `events` (a resend) | nothing new |
+| `rejected` | Invalid event (new, or an identical resend of one already rejected) | `rejected_events` (once) |
+| `conflict` | Same key, different content, or valid vs invalid for the same key | `event_conflicts`; the stored row is unchanged |
+
+**Invariant:** each key is in exactly one of `events` or `rejected_events`. To keep "check, then insert" race-free,
+the server handles one batch per `source_id` at a time (a transaction-scoped advisory lock); different sources
+proceed in parallel.
+
+**JSON constraints.** The body must be strict RFC 8259 JSON. `NaN`/`Infinity`, numbers that overflow a double,
+integers over 4300 digits, and very deep nesting → `400`. Strings containing NUL or unpaired surrogates (which
+PostgreSQL cannot store) make only that event `rejected`, stored with those characters replaced by U+FFFD.
+
 | Response | Meaning | Agent action |
 |---|---|---|
 | `200` | Committed; per-event results | Advance commit marker over the contiguous prefix of results |
 | `429` + `Retry-After` | Ingest saturated (backpressure) | Wait ≥ `Retry-After`, resend the same batch |
-| `503` | Transient failure (e.g. database down) | Exponential backoff with full jitter, resend |
+| `503` | Storage failed (e.g. database down); nothing was committed | Exponential backoff with full jitter, resend |
 | `400` | Request malformed (not a single bad event) | Halt sending, raise alert metric — a bug, never retried blindly |
 | `401` | Bad or missing token, or `source_id` mismatch | Halt sending, raise alert metric |
 | timeout / connection reset | **Ambiguous** — may or may not have committed | Resend the same batch; the key makes it safe |
@@ -138,7 +154,7 @@ freed. Events waiting upstream are subject to the overflow policy (default drop-
 
 ## 5. Database schema (draft)
 
-The authoritative version will be `ingest/migrations/001_init.sql` (Day 2).
+The authoritative version is `ingest/migrations/` (001_init, 002_rejected_fingerprint).
 
 ```sql
 CREATE TABLE events (
@@ -172,6 +188,7 @@ CREATE TABLE rejected_events (
   seq         BIGINT NOT NULL,
   reason      TEXT   NOT NULL,
   raw         JSONB  NOT NULL,
+  raw_sha256  BYTEA  NOT NULL,   -- canonical-JSON hash of the whole raw event (002)
   rejected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (source_id, spool_epoch, seq)
 );

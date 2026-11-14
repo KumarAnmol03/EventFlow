@@ -1,6 +1,17 @@
 import copy
+import os
+from urllib.parse import urlparse
 
 import pytest
+
+from eventflow_ingest.db import apply_migrations, create_pool
+
+# Database tests run against a real PostgreSQL. Locally they are skipped unless this is set;
+# in CI a missing URL is an error, so they can never be skipped silently there.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+if os.environ.get("CI") and not TEST_DATABASE_URL:
+    raise RuntimeError("CI must set TEST_DATABASE_URL so database tests run instead of being skipped")
+requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="set TEST_DATABASE_URL to run database tests")
 
 SOURCE = "edge-01"
 TOKEN = "test-token-edge-01"
@@ -41,3 +52,21 @@ DELETE = object()
 @pytest.fixture
 def event():
     return make_event()
+
+
+@pytest.fixture
+def anyio_backend():
+    """Run `@pytest.mark.anyio` tests on asyncio (asyncpg is asyncio-only)."""
+    return "asyncio"
+
+
+@pytest.fixture
+async def pool():
+    """A pool on a freshly emptied test database. Refuses any database not named *_test."""
+    if not urlparse(TEST_DATABASE_URL).path.endswith("_test"):
+        raise RuntimeError("TEST_DATABASE_URL must point at a database whose name ends in _test")
+    pool = await create_pool(TEST_DATABASE_URL)
+    await apply_migrations(pool)
+    await pool.execute("TRUNCATE events, event_conflicts, rejected_events")
+    yield pool
+    await pool.close()

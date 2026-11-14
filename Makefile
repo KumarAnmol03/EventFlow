@@ -36,7 +36,7 @@ check: ## Repo sanity checks (run by CI)
 	@if command -v docker >/dev/null 2>&1; then $(COMPOSE) config -q && echo "compose: ok"; \
 	 else echo "compose: skipped (docker not installed)"; fi
 
-test: ## Run all test suites that exist so far
+test: ## Run all test suites (database tests need TEST_DATABASE_URL=...<db>_test)
 	cd ingest && uv run pytest -q
 
 lint: ## Lint and format-check the Python code
