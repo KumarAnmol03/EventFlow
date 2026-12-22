@@ -29,13 +29,13 @@ passes in CI (`docs/testing/failure-matrix.md`, Day 16).
 
 | ID | Failure | Expected outcome | Status |
 |---|---|---|---|
-| F1 | Agent process crash during append | Torn tail truncated on recovery; every admitted seq stored | not_started |
+| F1 | Agent process crash during append | Torn tail truncated on recovery; every admitted seq stored | in_progress |
 | F2 | Agent crash after server commit, before commit-marker update | Resend → `duplicate`; no extra rows | not_started |
 | F3 | Ingest crash before commit | Agent times out and resends; stored once | not_started |
 | F4 | Response lost after commit | Ambiguous outcome → resend → `duplicate` | not_started |
 | F5 | Network partition | Spool grows; backlog drains after heal; no loss | not_started |
 | F6 | PostgreSQL unavailable | `503` → backoff → drain; no loss | not_started |
-| F7 | Corrupt or torn spool tail | Bad record and tail truncated and counted; earlier records delivered | not_started |
+| F7 | Corrupt or torn spool tail | Bad record and tail truncated and counted; earlier records delivered | in_progress |
 | F8 | Spool full / `ENOSPC` | Admission stops; drops counted; nothing admitted lost; resumes when space frees | not_started |
 | F9 | Poison event (schema-invalid) | Stored in `rejected_events`; rest of batch stored; no retry loop | not_started |
 | F10 | Same key, different payload | `event_conflicts` row + metric; original row unchanged | not_started |

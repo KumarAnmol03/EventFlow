@@ -37,10 +37,20 @@ jobs:
       - name: Lint
         run: make lint
       - name: Unit tests
-        run: make test
+        run: make test-ingest
+
+  agent-tests:
+    name: agent-tests (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false  # a sanitizer failure shouldn't hide the plain result, or the other way round
+      matrix:
+        target: [test-agent, test-agent-asan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: make ${{ matrix.target }}
 
   # Added later:
-  #   agent-build-test  (Day 6)  CMake + GoogleTest
-  #   agent-asan-ubsan  (Day 6)  AddressSanitizer + UndefinedBehaviorSanitizer
-  #   agent-tsan        (Day 6)  ThreadSanitizer
-  #   chaos-fixed-seed  (Day 13) end-to-end failure scenarios
+  #   agent-tsan        ThreadSanitizer, once the spool has its writer thread (group commit)
+  #   chaos-fixed-seed  end-to-end failure scenarios

@@ -7,10 +7,10 @@ REQUIRED_DOCS := docs/contracts.md docs/failure-model.md \
 	docs/adr/ADR-002-event-identity.md \
 	docs/adr/ADR-003-delivery-guarantee.md
 
-.PHONY: help env up down clean logs psql check test test-db lint
+.PHONY: help env up down clean logs psql check test test-ingest test-agent test-agent-asan test-db lint
 
 help: ## List available commands
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-8s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-16s %s\n", $$1, $$2}'
 
 env: ## Create .env from .env.example (if missing)
 	@test -f .env || (cp .env.example .env && echo "created .env")
@@ -36,12 +36,29 @@ check: ## Repo sanity checks (run by CI)
 	@if command -v docker >/dev/null 2>&1; then $(COMPOSE) config -q && echo "compose: ok"; \
 	 else echo "compose: skipped (docker not installed)"; fi
 
-test: ## Run all test suites (database tests need TEST_DATABASE_URL=...<db>_test)
+test: test-ingest test-agent ## Run all test suites
+
+test-ingest: ## Python tests (database tests need TEST_DATABASE_URL=...<db>_test)
 	cd ingest && uv run pytest -q
+
+# $(1) = build directory name, $(2) = extra CMake flags
+define agent_tests
+	cmake -S agent -B agent/build/$(1) -DCMAKE_BUILD_TYPE=Debug $(2)
+	cmake --build agent/build/$(1) --parallel
+	ctest --test-dir agent/build/$(1) --output-on-failure
+endef
+
+ASAN_FLAGS := -DEVENTFLOW_SANITIZE=address,undefined
+
+test-agent: ## Build the C++ agent and run its tests
+	$(call agent_tests,debug,)
+
+test-agent-asan: ## Same, under AddressSanitizer + UndefinedBehaviorSanitizer
+	$(call agent_tests,asan,$(ASAN_FLAGS))
 
 TEST_DB_URL := postgresql://eventflow:eventflow-dev@localhost:$${POSTGRES_PORT:-5432}/eventflow_test
 
-test-db: up ## Run all tests, including database tests, against the compose Postgres
+test-db: up ## Python tests including database tests, against the compose Postgres
 	@$(COMPOSE) exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d postgres -tAc \
 		"SELECT 1 FROM pg_database WHERE datname = '"'"'eventflow_test'"'"'" | grep -q 1 \
 		|| createdb -U "$$POSTGRES_USER" eventflow_test'
