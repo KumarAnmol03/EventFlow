@@ -54,10 +54,12 @@ def test_too_many_events_is_400():
     [
         {"source_id": DELETE},
         {"source_id": "Edge_01"},  # uppercase / underscore not allowed
+        {"source_id": SOURCE + "\n"},  # `$` alone would allow a trailing newline
         {"spool_epoch": DELETE},
         {"spool_epoch": int(EPOCH)},  # must be a string, so JSON parsers can't round it
         {"spool_epoch": "0"},
         {"spool_epoch": "007"},
+        {"spool_epoch": "7\n"},
         {"spool_epoch": str(I64_MAX + 1)},
         {"seq": DELETE},
         {"seq": 0},

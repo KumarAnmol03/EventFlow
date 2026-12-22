@@ -97,13 +97,13 @@ def parse_key(index: int, event: Any, caller_source_id: str) -> EventKey:
         raise RequestError(400, f"{where}: must be a JSON object")
 
     source_id = event.get("source_id")
-    if not isinstance(source_id, str) or not SOURCE_ID_RE.match(source_id):
+    if not isinstance(source_id, str) or not SOURCE_ID_RE.fullmatch(source_id):
         raise RequestError(400, f"{where}.source_id: must match {SOURCE_ID_RE.pattern}")
     if source_id != caller_source_id:
         raise RequestError(401, f"{where}.source_id: token is not authorized for this source")
 
     epoch = event.get("spool_epoch")
-    if not isinstance(epoch, str) or not SPOOL_EPOCH_RE.match(epoch) or int(epoch) > I64_MAX:
+    if not isinstance(epoch, str) or not SPOOL_EPOCH_RE.fullmatch(epoch) or int(epoch) > I64_MAX:
         raise RequestError(400, f"{where}.spool_epoch: must be a decimal string in 1..{I64_MAX}")
 
     seq = event.get("seq")
