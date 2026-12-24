@@ -31,6 +31,9 @@ class SegmentWriter {
 
   uint64_t size() const { return size_; }
 
+  // True after a failure the writer couldn't undo; every further call throws.
+  bool broken() const { return broken_; }
+
  private:
   void check_usable() const;
 

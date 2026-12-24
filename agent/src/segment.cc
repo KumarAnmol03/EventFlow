@@ -8,43 +8,9 @@
 #include <system_error>
 #include <utility>
 
+#include "file_util.h"
+
 namespace eventflow {
-namespace {
-
-[[noreturn]] void fail(int err, const std::string& what) {
-  throw std::system_error(err, std::generic_category(), what);
-}
-
-int data_sync(int fd) {
-#if defined(__linux__)
-  return ::fdatasync(fd);  // flushes data plus the metadata needed to read it back (size), skips e.g. mtime
-#else
-  return ::fsync(fd);  // macOS dev builds only; it doesn't flush the drive cache (see failure-model.md)
-#endif
-}
-
-std::string parent_dir(const std::string& path) {
-  const auto slash = path.find_last_of('/');
-  if (slash == std::string::npos) return ".";
-  if (slash == 0) return "/";
-  return path.substr(0, slash);
-}
-
-void fsync_dir(const std::string& dir) {
-  const int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  if (fd < 0) fail(errno, "open " + dir);
-  const int rc = ::fsync(fd);
-  const int err = errno;
-  ::close(fd);
-  if (rc != 0) fail(err, "fsync " + dir);
-}
-
-struct FdCloser {
-  int fd;
-  ~FdCloser() { ::close(fd); }
-};
-
-}  // namespace
 
 SegmentWriter::SegmentWriter(std::string path) : path_(std::move(path)) {
   struct stat st {};
@@ -103,21 +69,7 @@ RecoveryResult recover_segment(const std::string& path) {
   if (fd < 0) fail(errno, "open " + path);
   const FdCloser closer{fd};
 
-  struct stat st {};
-  if (::fstat(fd, &st) != 0) fail(errno, "fstat " + path);
-  std::string data(static_cast<size_t>(st.st_size), '\0');
-  size_t done = 0;
-  while (done < data.size()) {
-    const ssize_t n = ::pread(fd, data.data() + done, data.size() - done, static_cast<off_t>(done));
-    if (n < 0) {
-      if (errno == EINTR) continue;
-      fail(errno, "read " + path);
-    }
-    if (n == 0) break;
-    done += static_cast<size_t>(n);
-  }
-  data.resize(done);
-
+  const std::string data = read_fd(fd, path);
   ScanResult scan = scan_records(data);
   RecoveryResult result{std::move(scan.records), data.size() - scan.valid_bytes, scan.stop};
   if (result.truncated_bytes > 0) {

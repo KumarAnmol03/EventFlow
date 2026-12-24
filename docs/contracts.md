@@ -20,15 +20,15 @@ JSON object, UTF-8. Generic: the ingest path never interprets `payload` beyond s
 
 ```json
 {
-  "source_id": "edge-07",
-  "spool_epoch": "7212650312774612501",
-  "seq": 18422,
+  "source_id": "edge-07",  // Edge box
+  "spool_epoch": "7212650312774612501",  // spool life id
+  "seq": 18422,  // Event number
   "event_type": "detection",
-  "schema_version": 1,
-  "event_time_ns": 1793520000123456789,
-  "admitted_time_ns": 1793520000130000000,
+  "schema_version": 1,  // payload version
+  "event_time_ns": 1793520000123456789,  // real-time event violation timestamp
+  "admitted_time_ns": 1793520000130000000,  // timestamp at which event got written to disk (spool)
   "payload": {
-    "tracker_run_id": "r3",
+    "tracker_run_id": "r3",  // which run of the tracker issued the id
     "track_id": 42,
     "class": "person",
     "confidence": 0.91,
@@ -144,9 +144,23 @@ spool/
 
 **Segment deletion.** Only after the durable committed seq ≥ the segment's last seq; then `fsync` the directory.
 
+**`meta` and `committed` files.** Small `key=value` text files ending in a `crc32c=<8 hex>` line over the lines
+before it: `meta` holds `format=1` and `spool_epoch=<n>` and is written once when the spool is created;
+`committed` holds `seq=<n>` (absent = 0). Both are written with the atomic protocol above.
+
 **Recovery.** Read `meta` and `committed`. Scan segments in order; stop at the first record with bad magic,
 impossible `len`, short read, or CRC mismatch, and truncate the file there (counted in
 `recovery_truncated_bytes`). Next `seq` = last valid + 1. Everything after `committed` is resent.
+
+- A damaged `meta`, or segment files with no `meta`, stops the agent: it never invents a new epoch for existing
+  records.
+- A record with a valid CRC but an unexpected `seq` stops the agent (a bug, not a crash).
+- Empty segments (a crash right after rotation) and leftover `*.tmp` files are deleted; fully confirmed segments
+  that a crash left behind are deleted (except the newest).
+- Corruption in a non-final segment keeps the later segments. Unconfirmed seqs that became unreadable are reported
+  as lost ranges; the server's gap check sees the same ranges.
+- Next `seq` is never ≤ `committed`, even if confirmed records are missing from disk, so a confirmed key is never
+  reused.
 
 **Capacity.** When spool size reaches `max_spool_bytes`, or a write returns `ENOSPC`, admission stops until space is
 freed. Events waiting upstream are subject to the overflow policy (default drop-oldest, counted in

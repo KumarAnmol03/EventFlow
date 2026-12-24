@@ -18,8 +18,10 @@ set(EVENTFLOW_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -
 
 add_library(eventflow_spool
   src/crc32c.cc
+  src/file_util.cc
   src/record.cc
   src/segment.cc
+  src/spool.cc
 )
 target_include_directories(eventflow_spool PUBLIC src)
 target_compile_options(eventflow_spool PRIVATE ${EVENTFLOW_WARNINGS})
@@ -40,6 +42,7 @@ add_executable(spool_tests
   tests/crc32c_test.cc
   tests/record_test.cc
   tests/segment_test.cc
+  tests/spool_test.cc
 )
 target_link_libraries(spool_tests PRIVATE eventflow_spool GTest::gtest_main)
 target_compile_options(spool_tests PRIVATE ${EVENTFLOW_WARNINGS})
