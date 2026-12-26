@@ -15,6 +15,7 @@
 
 #include "crc32c.h"
 #include "file_util.h"
+#include "sys.h"
 
 namespace eventflow {
 namespace {
@@ -96,7 +97,7 @@ uint64_t encoded_size(const std::vector<Record>& records) {
 }
 
 void remove_file(const std::string& path) {
-  if (::unlink(path.c_str()) != 0) fail(errno, "unlink " + path);
+  if (sys::unlink_file(path.c_str()) != 0) fail(errno, "unlink " + path);
 }
 
 }  // namespace

@@ -40,7 +40,7 @@ struct AppendResult {
 //   committed            highest seq the server has confirmed
 //   seg-<first_seq>.log  append-only segments of consecutive records
 //
-// Not thread-safe: one writer thread will own it (group commit).
+// Not thread-safe. In the agent, the Admitter (admitter.h) owns all access to it.
 class Spool {
  public:
   // Opens the spool in `dir`, creating it on first use, and runs crash recovery. Throws std::runtime_error when
@@ -65,6 +65,10 @@ class Spool {
   uint64_t next_seq() const { return next_seq_; }
   uint64_t committed_seq() const { return committed_; }
   uint64_t total_bytes() const { return total_bytes_; }
+  // Bytes that can still be admitted before max_spool_bytes (a record takes kRecordHeaderBytes + its payload).
+  uint64_t free_bytes() const {
+    return total_bytes_ >= options_.max_spool_bytes ? 0 : options_.max_spool_bytes - total_bytes_;
+  }
   const SpoolRecovery& recovery() const { return recovery_; }
 
  private:

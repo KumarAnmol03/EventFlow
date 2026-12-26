@@ -45,12 +45,15 @@ jobs:
     strategy:
       fail-fast: false  # a sanitizer failure shouldn't hide the plain result, or the other way round
       matrix:
-        target: [test-agent, test-agent-asan]
+        target: [test-agent, test-agent-asan, test-agent-tsan]
     steps:
       - uses: actions/checkout@v4
+      # ThreadSanitizer can't map its shadow memory with the runner kernel's high address randomization.
+      - name: Lower address randomization for ThreadSanitizer
+        if: matrix.target == 'test-agent-tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Build and test
         run: make ${{ matrix.target }}
 
   # Added later:
-  #   agent-tsan        ThreadSanitizer, once the spool has its writer thread (group commit)
   #   chaos-fixed-seed  end-to-end failure scenarios

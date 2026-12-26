@@ -8,9 +8,6 @@ namespace eventflow {
 // Throws std::system_error for `err` (an errno value); `what` is usually "<operation> <path>".
 [[noreturn]] void fail(int err, const std::string& what);
 
-// fdatasync on Linux; plain fsync elsewhere (macOS dev builds only, see failure-model.md). Returns 0, or -1 + errno.
-int data_sync(int fd);
-
 std::string parent_dir(const std::string& path);
 
 // fsyncs a directory, making file creations, renames and deletions in it durable.

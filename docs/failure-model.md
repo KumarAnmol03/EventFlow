@@ -47,7 +47,7 @@ Status values: `not_started` · `in_progress` · `implemented_unverified` · `ve
 
 | Failure | Why excluded | What would cover it |
 |---|---|---|
-| Power loss / loss of volatile disk cache | A process kill leaves the OS page cache intact, so it does not simulate power loss | Fault-injecting filesystem such as LazyFS (planned after MVP) |
+| Power loss / loss of volatile disk cache | A process kill leaves the OS page cache intact, so it does not simulate power loss. For the same reason the crash test can't catch a missing `fsync` (checked: deleting the append's `fdatasync` passes every test) | Fault-injecting filesystem such as LazyFS (planned after MVP) |
 | Edge disk destroyed | The spool is single-node by design | Replicating the spool to a second device |
 | PostgreSQL data loss | Treated as a reliable store | PostgreSQL replication and backups |
 | Spool capacity exceeded for longer than it can buffer | Capacity is finite | Larger spool, sampling; drops are counted |

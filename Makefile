@@ -7,7 +7,7 @@ REQUIRED_DOCS := docs/contracts.md docs/failure-model.md \
 	docs/adr/ADR-002-event-identity.md \
 	docs/adr/ADR-003-delivery-guarantee.md
 
-.PHONY: help env up down clean logs psql check test test-ingest test-agent test-agent-asan test-db lint
+.PHONY: help env up down clean logs psql check test test-ingest test-agent test-agent-asan test-agent-tsan test-db lint
 
 help: ## List available commands
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -49,12 +49,16 @@ define agent_tests
 endef
 
 ASAN_FLAGS := -DEVENTFLOW_SANITIZE=address,undefined
+TSAN_FLAGS := -DEVENTFLOW_SANITIZE=thread
 
 test-agent: ## Build the C++ agent and run its tests
 	$(call agent_tests,debug,)
 
 test-agent-asan: ## Same, under AddressSanitizer + UndefinedBehaviorSanitizer
 	$(call agent_tests,asan,$(ASAN_FLAGS))
+
+test-agent-tsan: ## Same, under ThreadSanitizer (finds data races)
+	$(call agent_tests,tsan,$(TSAN_FLAGS))
 
 TEST_DB_URL := postgresql://eventflow:eventflow-dev@localhost:$${POSTGRES_PORT:-5432}/eventflow_test
 

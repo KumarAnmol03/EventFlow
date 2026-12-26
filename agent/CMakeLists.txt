@@ -16,15 +16,21 @@ endif()
 
 set(EVENTFLOW_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
 
+find_package(Threads REQUIRED)
+
 add_library(eventflow_spool
+  src/admitter.cc
   src/crc32c.cc
+  src/event.cc
   src/file_util.cc
   src/record.cc
   src/segment.cc
   src/spool.cc
+  src/sys.cc
 )
 target_include_directories(eventflow_spool PUBLIC src)
 target_compile_options(eventflow_spool PRIVATE ${EVENTFLOW_WARNINGS})
+target_link_libraries(eventflow_spool PUBLIC Threads::Threads)
 
 # --- Tests -----------------------------------------------------------------------------------------------------
 include(FetchContent)
@@ -39,7 +45,10 @@ FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 add_executable(spool_tests
+  tests/admitter_test.cc
+  tests/crash_test.cc
   tests/crc32c_test.cc
+  tests/event_test.cc
   tests/record_test.cc
   tests/segment_test.cc
   tests/spool_test.cc

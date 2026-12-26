@@ -3,6 +3,7 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "bytes.h"
 #include "crc32c.h"
 
 namespace eventflow {
@@ -12,25 +13,10 @@ constexpr size_t kLenOffset = 4;
 constexpr size_t kCrcOffset = 8;
 constexpr size_t kSeqOffset = 12;  // the checksum covers everything from here to the end of the payload
 
-void store_u32(char* p, uint32_t v) {
-  for (unsigned i = 0; i < 4; ++i) p[i] = static_cast<char>((v >> (8 * i)) & 0xFFu);
-}
-
-void store_u64(char* p, uint64_t v) {
-  for (unsigned i = 0; i < 8; ++i) p[i] = static_cast<char>((v >> (8 * i)) & 0xFFu);
-}
-
-uint32_t load_u32(const char* p) {
-  uint32_t v = 0;
-  for (unsigned i = 0; i < 4; ++i) v |= uint32_t{static_cast<unsigned char>(p[i])} << (8 * i);
-  return v;
-}
-
-uint64_t load_u64(const char* p) {
-  uint64_t v = 0;
-  for (unsigned i = 0; i < 8; ++i) v |= uint64_t{static_cast<unsigned char>(p[i])} << (8 * i);
-  return v;
-}
+void store_u32(char* p, uint32_t v) { store_le(p, v); }
+void store_u64(char* p, uint64_t v) { store_le(p, v); }
+uint32_t load_u32(const char* p) { return load_le<uint32_t>(p); }
+uint64_t load_u64(const char* p) { return load_le<uint64_t>(p); }
 
 }  // namespace
 

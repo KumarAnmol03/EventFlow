@@ -9,13 +9,14 @@
 #include <utility>
 
 #include "file_util.h"
+#include "sys.h"
 
 namespace eventflow {
 
 SegmentWriter::SegmentWriter(std::string path) : path_(std::move(path)) {
   struct stat st {};
   const bool existed = ::stat(path_.c_str(), &st) == 0;
-  fd_ = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+  fd_ = sys::open_file(path_.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
   if (fd_ < 0) fail(errno, "open " + path_);
   try {
     if (::fstat(fd_, &st) != 0) fail(errno, "fstat " + path_);
@@ -39,13 +40,13 @@ void SegmentWriter::append(std::string_view bytes) {
   check_usable();
   size_t done = 0;
   while (done < bytes.size()) {  // write() may write less than asked, e.g. when the disk is nearly full
-    const ssize_t n = ::write(fd_, bytes.data() + done, bytes.size() - done);
+    const ssize_t n = sys::write_some(fd_, bytes.data() + done, bytes.size() - done);
     if (n < 0) {
       if (errno == EINTR) continue;
       const int err = errno;
       // Cut off the partial record. If even that fails, later records would land behind garbage, and recovery
       // would truncate them away: stop accepting writes instead.
-      if (::ftruncate(fd_, static_cast<off_t>(size_)) != 0) broken_ = true;
+      if (sys::truncate_file(fd_, static_cast<off_t>(size_)) != 0) broken_ = true;
       fail(err, "write " + path_);
     }
     done += static_cast<size_t>(n);
@@ -55,7 +56,7 @@ void SegmentWriter::append(std::string_view bytes) {
 
 void SegmentWriter::sync() {
   check_usable();
-  if (data_sync(fd_) != 0) {
+  if (sys::sync_data(fd_) != 0) {
     const int err = errno;
     // Never retry a failed fsync: Linux may already have dropped the unwritten pages and marked them clean, so a
     // second call can "succeed" without the data being on disk (the 2018 PostgreSQL "fsyncgate").
@@ -73,8 +74,8 @@ RecoveryResult recover_segment(const std::string& path) {
   ScanResult scan = scan_records(data);
   RecoveryResult result{std::move(scan.records), data.size() - scan.valid_bytes, scan.stop};
   if (result.truncated_bytes > 0) {
-    if (::ftruncate(fd, static_cast<off_t>(scan.valid_bytes)) != 0) fail(errno, "ftruncate " + path);
-    if (data_sync(fd) != 0) fail(errno, "fdatasync " + path);
+    if (sys::truncate_file(fd, static_cast<off_t>(scan.valid_bytes)) != 0) fail(errno, "ftruncate " + path);
+    if (sys::sync_data(fd) != 0) fail(errno, "fdatasync " + path);
   }
   return result;
 }

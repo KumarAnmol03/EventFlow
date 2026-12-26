@@ -20,15 +20,15 @@ JSON object, UTF-8. Generic: the ingest path never interprets `payload` beyond s
 
 ```json
 {
-  "source_id": "edge-07",  // Edge box
-  "spool_epoch": "7212650312774612501",  // spool life id
-  "seq": 18422,  // Event number
+  "source_id": "edge-07",
+  "spool_epoch": "7212650312774612501",
+  "seq": 18422,
   "event_type": "detection",
-  "schema_version": 1,  // payload version
-  "event_time_ns": 1793520000123456789,  // real-time event violation timestamp
-  "admitted_time_ns": 1793520000130000000,  // timestamp at which event got written to disk (spool)
+  "schema_version": 1,
+  "event_time_ns": 1793520000123456789,
+  "admitted_time_ns": 1793520000130000000,
   "payload": {
-    "tracker_run_id": "r3",  // which run of the tracker issued the id
+    "tracker_run_id": "r3",
     "track_id": 42,
     "class": "person",
     "confidence": 0.91,
@@ -45,7 +45,7 @@ JSON object, UTF-8. Generic: the ingest path never interprets `payload` beyond s
 | `event_type` | string | Registered type; selects the payload schema (`detection` in v1). |
 | `schema_version` | integer | Version of the payload schema for this `event_type`. |
 | `event_time_ns` | integer | When the event happened (source clock), Unix epoch nanoseconds. |
-| `admitted_time_ns` | integer | When the agent durably admitted it (agent clock), Unix epoch nanoseconds. |
+| `admitted_time_ns` | integer | Agent clock, Unix epoch nanoseconds, read by the writer thread just before the write + `fdatasync()` that admitted the event. It is stored in the spool record, so every resend carries the same value. |
 | `payload` | object | Validated against `ingest/schemas/<event_type>.v<schema_version>.json`. |
 
 Unknown top-level fields are rejected (strict envelope); unknown payload fields follow the payload schema.
@@ -136,9 +136,22 @@ spool/
 - `crc32c` covers `seq ‖ payload`.
 - `len` is bounds-checked against the remaining segment size before reading.
 
-**Admission (group commit).** The writer thread takes up to N records or waits up to T ms, assigns consecutive
-`seq`s, appends them with `write()`, calls `fdatasync()`, and only then reports them admitted. A record is
-**admitted** exactly when its group's `fdatasync()` has returned successfully.
+**Record payload (event format v1).** Everything a resend needs, so the sender never has to remember anything:
+
+```text
+| version u8 = 1 | admitted_time_ns i64 | event_time_ns i64 | schema_version u32 | type_len u8 | event_type |
+| payload_json (rest of the record) |
+```
+
+The sender builds the envelope from it: `source_id` from config, `spool_epoch` from `meta`, `seq` from the record
+header, and `payload_json` copied byte for byte (so producers must hand the agent valid JSON).
+
+**Admission (group commit).** Producers put events in an in-memory queue (`max_queued_events`, default 100 000).
+One writer thread takes up to N events (default 512), or whatever is waiting once the oldest has waited T (default
+1 ms), stamps `admitted_time_ns`, assigns consecutive `seq`s, appends them with `write()`, calls `fdatasync()`, and
+only then reports them admitted. A record is **admitted** exactly when its group's `fdatasync()` has returned
+successfully. Any write or sync error other than a full disk stops admission for good (fail-stop): the agent exits
+and startup recovery works from what is on disk.
 
 **Commit marker.** Write `committed.tmp` → `fsync` it → `rename` over `committed` → `fsync` the spool directory.
 
@@ -163,8 +176,9 @@ impossible `len`, short read, or CRC mismatch, and truncate the file there (coun
   reused.
 
 **Capacity.** When spool size reaches `max_spool_bytes`, or a write returns `ENOSPC`, admission stops until space is
-freed. Events waiting upstream are subject to the overflow policy (default drop-oldest, counted in
-`dropped_pre_admission_total`).
+freed. The writer admits the part of a group that still fits; the rest goes back to the front of the queue, and it
+retries after each commit (or every 100 ms). Events waiting in the queue are subject to the overflow policy:
+drop-oldest, counted in `dropped_pre_admission_total`.
 
 ## 5. Database schema (draft)
 

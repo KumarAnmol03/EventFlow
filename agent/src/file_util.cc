@@ -8,17 +8,11 @@
 #include <cstdio>
 #include <system_error>
 
+#include "sys.h"
+
 namespace eventflow {
 
 void fail(int err, const std::string& what) { throw std::system_error(err, std::generic_category(), what); }
-
-int data_sync(int fd) {
-#if defined(__linux__)
-  return ::fdatasync(fd);  // flushes data plus the metadata needed to read it back (size), skips e.g. mtime
-#else
-  return ::fsync(fd);  // macOS dev builds only; it doesn't flush the drive cache (see failure-model.md)
-#endif
-}
 
 std::string parent_dir(const std::string& path) {
   const auto slash = path.find_last_of('/');
@@ -30,7 +24,7 @@ std::string parent_dir(const std::string& path) {
 void fsync_dir(const std::string& dir) {
   const int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (fd < 0) fail(errno, "open " + dir);
-  const int rc = ::fsync(fd);
+  const int rc = sys::sync_all(fd);
   const int err = errno;
   ::close(fd);
   if (rc != 0) fail(err, "fsync " + dir);
@@ -39,22 +33,22 @@ void fsync_dir(const std::string& dir) {
 void write_file_atomic(const std::string& dir, const std::string& name, std::string_view contents) {
   const std::string tmp = dir + "/" + name + ".tmp";
   const std::string final_path = dir + "/" + name;
-  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  const int fd = sys::open_file(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
   if (fd < 0) fail(errno, "open " + tmp);
   {
     const FdCloser closer{fd};
     size_t done = 0;
     while (done < contents.size()) {
-      const ssize_t n = ::write(fd, contents.data() + done, contents.size() - done);
+      const ssize_t n = sys::write_some(fd, contents.data() + done, contents.size() - done);
       if (n < 0) {
         if (errno == EINTR) continue;
         fail(errno, "write " + tmp);
       }
       done += static_cast<size_t>(n);
     }
-    if (::fsync(fd) != 0) fail(errno, "fsync " + tmp);
+    if (sys::sync_all(fd) != 0) fail(errno, "fsync " + tmp);
   }
-  if (::rename(tmp.c_str(), final_path.c_str()) != 0) fail(errno, "rename " + tmp);
+  if (sys::rename_file(tmp.c_str(), final_path.c_str()) != 0) fail(errno, "rename " + tmp);
   fsync_dir(dir);
 }
 
